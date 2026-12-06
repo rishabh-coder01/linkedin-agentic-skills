@@ -3,7 +3,7 @@
   "description": "13 LinkedIn skills for Antigravity, Claude Code, and Codex: post writing, reach analytics, humanizing, hook extraction, content planning, repurposing, comment drafting, reply handling, profile optimization, engagement monitoring, employee advocacy, and Story Bank interviewing — plus headless Chromium PNG rendering and Telegram human-in-the-loop approval.",
   "version": "1.2.0",
   "author": {
-    "name": "Rishabh Singh (extended from Serge Bulaev)"
+    "name": "Rishabh Singh"
   },
   "license": "MIT"
 }

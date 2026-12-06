@@ -14,7 +14,7 @@
 
 **Cross-runtime LinkedIn content & analytics automation pipeline** built for **Antigravity**, **Claude Code**, **Claude Desktop**, and **Codex**.
 
-Extended from [`sergebulaev/linkedin-skills`](https://github.com/sergebulaev/linkedin-skills) (MIT) with:
+Key capabilities:
 1. **Cross-Runtime Portability** — works natively as an Antigravity plugin (`plugin.json` + `rules/AGENTS.md`) **and** as a Claude Code / Codex plugin (`.claude-plugin/plugin.json` + `CLAUDE.md` + one-command setup scripts).
 2. **13th Skill: `linkedin-reach-analytics`** — diagnoses breakout vs. underperforming posts using your own median impressions, 360Brew-weighted signal quality (`Saves 5x`, `Substantive Comments 3x`, `Reposts 2x`, `Likes 1x`), hook formulas (`F1–F20`), and format benchmarks from CSV/XLSX exports, pasted metrics, or live browser inspection.
 3. **Deterministic `@2x` Code-Rendered Visuals** — `scripts/render_png.ps1` (Windows) and `scripts/render_png.sh` (macOS/Linux) render clean HTML/CSS/SVG technical diagrams, Excalidraw-style sketches, dark-slate IDE code cards, and carousel slides via headless Chrome/Edge/Chromium with zero AI text garbling.
@@ -228,8 +228,6 @@ For Style 5 editorial illustrations or server-side quote-cards when you don't wa
 
 ---
 
-## Attribution & License
+## License
 
-- **MIT License** — see [`LICENSE`](LICENSE).
-- Core 12 LinkedIn skills, voice/rubric memory engine, and `lib/` API wrappers originate from [`sergebulaev/linkedin-skills`](https://github.com/sergebulaev/linkedin-skills) by Serge Bulaev.
-- Extended by Rishabh Singh with Antigravity plugin compatibility, `linkedin-reach-analytics`, headless Chromium `@2x` visual rendering (`render_png.ps1` / `render_png.sh`), Telegram human-in-the-loop approval orchestration (`telegram_approval.mjs`), cross-platform setup scripts, and post-history anti-duplication rules.
+MIT License — see [`LICENSE`](LICENSE).
