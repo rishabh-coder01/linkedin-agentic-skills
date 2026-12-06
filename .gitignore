@@ -1,0 +1,30 @@
+# Local agent runtime links (created by scripts/setup.ps1 or setup.sh)
+.claude/
+
+# Secrets & local runtime state
+.env
+.env.*
+!.env.example
+
+# Personal memory, voice profiles, drafts, and Telegram state
+linkedin-memory/
+pending-draft.json
+telegram-offset.txt
+/post-log.md
+!memory.example/post-log.md
+
+# Generated visual outputs (keep repo assets intact)
+output/
+tmp/
+*.html
+*.png
+!assets/linkedin-skills-hero.png
+
+# Python / Node / OS artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+.DS_Store
+Thumbs.db

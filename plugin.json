@@ -1,0 +1,20 @@
+{
+  "name": "linkedin-skills",
+  "displayName": "LinkedIn Agentic Skills",
+  "description": "13 LinkedIn content & analytics skills for Antigravity, Claude Code, and Codex with code-rendered PNG visuals and Telegram human-in-the-loop approval.",
+  "version": "1.2.0",
+  "logo": "assets/icon.svg",
+  "author": {
+    "name": "Rishabh Singh (extended from Serge Bulaev)"
+  },
+  "homepage": "https://github.com/rishabh-coder01/linkedin-agentic-skills",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rishabh-coder01/linkedin-agentic-skills"
+  },
+  "suggestedPrompts": [
+    "Analyze my LinkedIn content reach and tell me why my top posts outperformed",
+    "Write a LinkedIn post using a 2026 hook formula, render a technical visual, and send to Telegram for approval",
+    "Build a 7-day LinkedIn content plan based on my niche and post history"
+  ]
+}
