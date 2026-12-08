@@ -18,7 +18,7 @@ Key capabilities:
 1. **Cross-Runtime Portability** — works natively as an Antigravity plugin (`plugin.json` + `rules/AGENTS.md`) **and** as a Claude Code / Codex plugin (`.claude-plugin/plugin.json` + `CLAUDE.md` + one-command setup scripts).
 2. **13th Skill: `linkedin-reach-analytics`** — diagnoses breakout vs. underperforming posts using your own median impressions, 360Brew-weighted signal quality (`Saves 5x`, `Substantive Comments 3x`, `Reposts 2x`, `Likes 1x`), hook formulas (`F1–F20`), and format benchmarks from CSV/XLSX exports, pasted metrics, or live browser inspection.
 3. **Deterministic `@2x` Code-Rendered Visuals** — `scripts/render_png.ps1` (Windows) and `scripts/render_png.sh` (macOS/Linux) render clean HTML/CSS/SVG technical diagrams, Excalidraw-style sketches, dark-slate IDE code cards, and carousel slides via headless Chrome/Edge/Chromium with zero AI text garbling.
-4. **Telegram Human-in-the-Loop Approval Gate** — `scripts/telegram_approval.mjs` sends drafts + rendered images to your Telegram with inline buttons (`Post + Image Approve`, `Post Only`, `Regenerate Image`, `Hold / Edit`), tracks state in `pending-draft.json`, supports Publora publishing, and can trigger background revisions via Antigravity `agentapi`.
+4. **Telegram Human-in-the-Loop Approval Gate** — `scripts/telegram_approval.mjs` sends drafts + rendered images to your Telegram with inline buttons (`Post + Image Approve`, `Post Only`, `Regenerate Image`, `Hold / Edit`), tracks state in `pending-draft.json`, publishes **Post + Image** or **Text-Only** live via the **Official LinkedIn REST API** (or Publora fallback), auto-updates `post-log.md`, supports `notify` alerts, and triggers background revisions via Antigravity `agentapi`.
 5. **Post History & Anti-Duplication Log** — tracks published posts, hooks, and 7-day calendars in `post-log.md` (stored outside the repo in user memory/plugin data) so agents never repeat topics or angles.
 
 ---
@@ -32,7 +32,7 @@ flowchart LR
     B --> D["Visual Pipeline<br/>(HTML/CSS/SVG -> render_png @2x PNG)"]
     C --> E["Two-Part Approval Gate<br/>(Chat or Telegram Bot)"]
     D --> E
-    E -->|"Post + Image / Post Only"| F["Publish via Publora or Copy-Paste"]
+    E -->|"Post + Image / Post Only"| F["Publish via LinkedIn REST API / Publora"]
     E -->|"Regenerate / Feedback"| G["Revision Loop<br/>(pending-draft.json + agentapi)"]
     G --> B
     F --> H["Reach Audit Loop<br/>(linkedin-reach-analytics -> Next Week Plan)"]
@@ -46,7 +46,7 @@ flowchart LR
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/rishabh-coder01/linkedin-agentic-skills.git
+git clone https://github.com/rishlab/linkedin-agentic-skills.git
 cd linkedin-agentic-skills
 ```
 
@@ -91,18 +91,18 @@ pip install -r requirements.txt
 - **Local clone:** Run `scripts/setup.ps1 -Claude` (Windows) or `scripts/setup.sh --claude` (macOS/Linux), then open this directory in Claude Code. `CLAUDE.md` and `.claude/skills/*` activate all 13 skills and the visual/approval rules automatically.
 - **Plugin marketplace:**
   ```
-  /plugin marketplace add rishabh-coder01/linkedin-agentic-skills
+  /plugin marketplace add rishlab/linkedin-agentic-skills
   /plugin install linkedin-skills@linkedin-skills
   ```
 
 ### Claude Desktop / claude.ai (Web)
 1. Open **Customize → Plugins → Add → Add marketplace → Add from a repository**.
-2. Paste `rishabh-coder01/linkedin-agentic-skills` and sync.
+2. Paste `rishlab/linkedin-agentic-skills` and sync.
 3. Install from **Discover** and verify it is enabled under **Yours**.
 
 ### Codex CLI & Other Agents (`skills` CLI)
 ```bash
-npx skills add rishabh-coder01/linkedin-agentic-skills
+npx skills add rishlab/linkedin-agentic-skills
 ```
 Or sync the Codex package via `python3 scripts/sync_codex_marketplace.py`.
 
@@ -154,13 +154,15 @@ Approve, reject, regenerate visuals, or reply with edits straight from your phon
    ```bash
    node scripts/telegram_approval.mjs send-draft --title "Tue Post" --post-file ./draft.txt --image ./diagram.png
    ```
-4. Check approval once or run the background watcher:
+4. Check approval once, send a status notification, or run the background watcher:
    ```bash
    node scripts/telegram_approval.mjs check-approval
+   node scripts/telegram_approval.mjs notify --message "Weekly reach audit ready"
    node scripts/telegram_approval.mjs watch
    ```
 - In `watch` mode:
-  - **Post Only (No Image)** publishes text-only automatically if `PUBLORA_API_KEY` & `LINKEDIN_PLATFORM_ID` are configured.
+  - **Post + Image Approve** or **Post Only (No Image)** publishes live via the **Official LinkedIn REST API** (`/rest/images` + `/rest/posts`) when `LINKEDIN_ACCESS_TOKEN` is set, auto-resolves `LINKEDIN_PERSON_URN`, prevents duplicate publishes, and logs the live URL + `**Done**` status to `post-log.md`. (Falls back to Publora text-only if only `PUBLORA_API_KEY` + `LINKEDIN_PLATFORM_ID` are configured.)
+  - **Pre-checks token expiry:** `send-draft` warns you right in the Telegram preview if your 60-day `LINKEDIN_ACCESS_TOKEN` returns `HTTP 401`, and `watch` reloads `.env` dynamically so token updates take effect with zero restart.
   - **Regenerate Image** or any **text reply** updates `pending-draft.json` and triggers Antigravity background revision if `agentapi` is available (or holds the feedback in `pending-draft.json` for your agent).
 - Override storage path anytime with `LINKEDIN_DATA_DIR=/path/to/dir` (defaults to `~/.gemini/config/plugin_data/linkedin-skills` if it exists, otherwise `./linkedin-memory`).
 
@@ -186,7 +188,12 @@ Approve, reject, regenerate visuals, or reply with edits straight from your phon
 
 ---
 
-## Optional Integrations (Apify, Publora, Pixfaro)
+## Optional Integrations (LinkedIn API, Apify, Publora, Pixfaro)
+
+### Direct publishing via Official LinkedIn REST API (`LINKEDIN_ACCESS_TOKEN`)
+1. Generate an OAuth access token with `openid`, `profile`, and `w_member_social` scopes via the [LinkedIn Developer Token Generator](https://www.linkedin.com/developers/tools/oauth/token-generator).
+2. Add `LINKEDIN_ACCESS_TOKEN=...` to your `.env`.
+3. On first publish, `telegram_approval.mjs` auto-resolves your `LINKEDIN_PERSON_URN` via `/v2/userinfo`, supports both **Post + Image** (`/rest/images?action=initializeUpload` + `/rest/posts`) and **Text-Only** posts, auto-rotates monthly `Linkedin-Version` headers, and logs published URLs to `post-log.md`.
 
 ### Read LinkedIn data with Apify (`APIFY_TOKEN`)
 Four skills (`Comment Drafter`, `Reply Handler`, `Hook Extractor`, `Engager Analytics` / `Thread Monitor`) can fetch posts, comments, and engagers automatically with `APIFY_TOKEN` in `.env` (or via the Apify MCP connector). Without it, they fall back cleanly to asking you to paste the post/comment text.

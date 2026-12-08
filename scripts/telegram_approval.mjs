@@ -38,11 +38,12 @@ const ENV_PATH = path.join(DATA_DIR, ".env");
 const REPO_ENV_PATH = path.join(REPO_ROOT, ".env");
 const PENDING_PATH = path.join(DATA_DIR, "pending-draft.json");
 const OFFSET_PATH = path.join(DATA_DIR, "telegram-offset.txt");
+const POST_LOG_PATH = path.join(DATA_DIR, "post-log.md");
 const RULES_PATH = path.join(REPO_ROOT, "rules", "AGENTS.md");
 const VOICE_RULES_PATH = path.join(REPO_ROOT, "references", "voice-rules.md");
 const AGENTAPI_CMD = resolveAgentApiPath();
 
-function parseEnvFile(filePath, env) {
+function parseEnvFile(filePath, env, { overwrite = false } = {}) {
   if (!fs.existsSync(filePath)) return;
   for (const rawLine of fs.readFileSync(filePath, "utf8").split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -51,17 +52,19 @@ function parseEnvFile(filePath, env) {
     if (eq === -1) continue;
     const key = line.slice(0, eq).trim();
     const val = line.slice(eq + 1).trim().replace(/^["']|["']$/g, "");
-    if (!env[key]) env[key] = val;
+    if (overwrite || !env[key]) {
+      env[key] = val;
+    }
   }
 }
 
 function loadEnv() {
   const env = { ...process.env };
-  // Load from data dir first, then fall back to repo-root .env
-  parseEnvFile(ENV_PATH, env);
+  // Load repo-root .env as defaults, then let DATA_DIR/.env overwrite so token refreshes apply live
   if (REPO_ENV_PATH !== ENV_PATH) {
-    parseEnvFile(REPO_ENV_PATH, env);
+    parseEnvFile(REPO_ENV_PATH, env, { overwrite: false });
   }
+  parseEnvFile(ENV_PATH, env, { overwrite: true });
   return env;
 }
 
@@ -113,27 +116,181 @@ function updatePending(fields) {
   return pending;
 }
 
-function triggerAgentRevision() {
-  if (!fs.existsSync(AGENTAPI_CMD)) return false;
-  const prompt =
-    `Process the pending Telegram action in ${PENDING_PATH}. Read that file, apply the requested image regeneration or user_feedback edit following ${RULES_PATH} and ${VOICE_RULES_PATH}, verify any new PNG with read_file, save the updated draft text to a file, and send the updated draft/visual back to Telegram using \`node ${__filename} send-draft\`.`;
+function appendToPostLog({ title, url, text, imagePath, methodLabel = "Official API" }) {
+  if (!fs.existsSync(POST_LOG_PATH)) return;
+  let md = fs.readFileSync(POST_LOG_PATH, "utf8");
+  const today = new Date().toISOString().slice(0, 10);
+  const firstLines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(" ");
+  const formatDesc = imagePath
+    ? `Text + Visual (${path.basename(imagePath)})`
+    : "Text-only (no image)";
+  const entry = [
+    `### ${today} — ${title}`,
+    `- **Status:** Published (Public / ${methodLabel})`,
+    `- **URL:** ${url}`,
+    `- **Format:** ${formatDesc}`,
+    `- **Hook:** \`${firstLines}\``,
+    "",
+  ].join("\n");
 
-  if (process.platform === "win32") {
-    const child = spawn(
-      "cmd.exe",
-      ["/c", AGENTAPI_CMD, "new-conversation", "--", prompt],
-      { detached: true, stdio: "ignore", windowsHide: true }
-    );
-    child.unref();
+  const markers = [
+    "## Published Posts (New — Tracked Live)",
+    "## Published Posts",
+  ];
+  const matchedMarker = markers.find((m) => md.includes(m));
+  if (matchedMarker) {
+    md = md.replace(matchedMarker, `${matchedMarker}\n\n${entry}`);
   } else {
-    const child = spawn(
-      AGENTAPI_CMD,
-      ["new-conversation", "--", prompt],
-      { detached: true, stdio: "ignore" }
-    );
-    child.unref();
+    md = `${entry}\n${md}`;
   }
-  return true;
+
+  // Mark matching calendar row Done if date matches today (YYYY-MM-DD)
+  const rowRegex = new RegExp(`(\\|[^\\n]*${today}[^\\n]*\\|\\s*)Planned(\\s*\\|)`, "i");
+  md = md.replace(rowRegex, "$1**Done**$2");
+
+  fs.writeFileSync(POST_LOG_PATH, md, "utf8");
+}
+
+function candidateLinkedInVersions() {
+  const now = new Date();
+  const versions = [];
+  for (let i = 0; i < 6; i++) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+    versions.push(`${y}${m}`);
+  }
+  return versions;
+}
+
+async function resolvePersonUrn(env, token) {
+  if (env.LINKEDIN_PERSON_URN) return env.LINKEDIN_PERSON_URN;
+  const res = await fetch("https://api.linkedin.com/v2/userinfo", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    throw new Error(`LinkedIn userinfo HTTP ${res.status}: ${await res.text()}`);
+  }
+  const info = await res.json();
+  if (!info.sub) throw new Error("LinkedIn userinfo missing sub");
+  const urn = `urn:li:person:${info.sub}`;
+  saveEnvKey("LINKEDIN_PERSON_URN", urn);
+  return urn;
+}
+
+async function linkedinRest(token, pathUrl, body) {
+  let lastErr = null;
+  for (const ver of candidateLinkedInVersions()) {
+    const res = await fetch(`https://api.linkedin.com${pathUrl}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Linkedin-Version": ver,
+        "X-Restli-Protocol-Version": "2.0.0",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    if (res.ok) {
+      return {
+        status: res.status,
+        data: text ? JSON.parse(text) : {},
+        restliId: res.headers.get("x-restli-id"),
+        version: ver,
+      };
+    }
+    lastErr = `HTTP ${res.status} (${ver}): ${text.slice(0, 300)}`;
+    if (!text.includes("NONEXISTENT_VERSION")) {
+      throw new Error(lastErr);
+    }
+  }
+  throw new Error(lastErr || "LinkedIn REST call failed");
+}
+
+async function waitForImageAvailable(token, ver, mediaUrn) {
+  for (let i = 0; i < 15; i++) {
+    const res = await fetch(
+      `https://api.linkedin.com/rest/images/${encodeURIComponent(mediaUrn)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Linkedin-Version": ver,
+          "X-Restli-Protocol-Version": "2.0.0",
+        },
+      }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (data.status === "AVAILABLE") return;
+      if (data.status === "PROCESSING_FAILED") {
+        throw new Error("LinkedIn image processing failed");
+      }
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+async function publishToLinkedIn(env, { text, imagePath }) {
+  const token = env.LINKEDIN_ACCESS_TOKEN;
+  if (!token) throw new Error("LINKEDIN_ACCESS_TOKEN is not set in .env");
+  const authorUrn = await resolvePersonUrn(env, token);
+
+  let mediaUrn = null;
+  if (imagePath && fs.existsSync(imagePath)) {
+    const initResp = await linkedinRest(token, "/rest/images?action=initializeUpload", {
+      initializeUploadRequest: { owner: authorUrn },
+    });
+    const uploadUrl = initResp.data?.value?.uploadUrl;
+    mediaUrn = initResp.data?.value?.image;
+    if (!uploadUrl || !mediaUrn) {
+      throw new Error("LinkedIn initializeUpload did not return uploadUrl/image URN");
+    }
+
+    const bytes = fs.readFileSync(imagePath);
+    const contentType =
+      path.extname(imagePath).toLowerCase() === ".png" ? "image/png" : "image/jpeg";
+    const putRes = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": contentType,
+      },
+      body: bytes,
+    });
+    if (!putRes.ok) {
+      throw new Error(`LinkedIn image PUT HTTP ${putRes.status}: ${await putRes.text()}`);
+    }
+    await waitForImageAvailable(token, initResp.version, mediaUrn);
+  }
+
+  const postPayload = {
+    author: authorUrn,
+    commentary: text,
+    visibility: "PUBLIC",
+    distribution: {
+      feedDistribution: "MAIN_FEED",
+      targetEntities: [],
+      thirdPartyDistributionChannels: [],
+    },
+    lifecycleState: "PUBLISHED",
+    isReshareDisabledByAuthor: false,
+  };
+  if (mediaUrn) {
+    postPayload.content = { media: { id: mediaUrn } };
+  }
+
+  const created = await linkedinRest(token, "/rest/posts", postPayload);
+  const postUrn = created.restliId || created.data?.id || "";
+  const url = postUrn
+    ? `https://www.linkedin.com/feed/update/${postUrn}/`
+    : "https://www.linkedin.com/feed/";
+  return { postUrn, url };
 }
 
 async function publishTextViaPublora(env, content) {
@@ -157,6 +314,32 @@ async function publishTextViaPublora(env, content) {
     throw new Error(`Publora HTTP ${res.status}: ${JSON.stringify(data)}`);
   }
   return data;
+}
+
+function spawnAgentConversation(title, prompt) {
+  if (!fs.existsSync(AGENTAPI_CMD)) return false;
+  if (process.platform === "win32") {
+    const child = spawn(
+      "cmd.exe",
+      ["/c", AGENTAPI_CMD, "new-conversation", `--title=${title}`, "--", prompt],
+      { detached: true, stdio: "ignore", windowsHide: true }
+    );
+    child.unref();
+  } else {
+    const child = spawn(
+      AGENTAPI_CMD,
+      ["new-conversation", `--title=${title}`, "--", prompt],
+      { detached: true, stdio: "ignore" }
+    );
+    child.unref();
+  }
+  return true;
+}
+
+function triggerAgentRevision() {
+  const prompt =
+    `Process the pending Telegram action in ${PENDING_PATH}. Read that file, apply the requested image regeneration or user_feedback edit following ${RULES_PATH} and ${VOICE_RULES_PATH}, verify any new PNG with read_file, save the updated draft text to a file, and send the updated draft/visual back to Telegram using \`node ${__filename} send-draft\`.`;
+  return spawnAgentConversation("Revise LinkedIn Draft", prompt);
 }
 
 async function processUpdates(env, updates, { autoAct = false } = {}) {
@@ -198,19 +381,77 @@ async function processUpdates(env, updates, { autoAct = false } = {}) {
     if (!decision) continue;
     lastDecision = decision;
 
+    const currentPending = fs.existsSync(PENDING_PATH)
+      ? JSON.parse(fs.readFileSync(PENDING_PATH, "utf8"))
+      : null;
+
+    if (
+      (decision.status === "approve_both" || decision.status === "approve_text_only") &&
+      currentPending?.status === "published"
+    ) {
+      await tgCall(token, "sendMessage", {
+        chat_id: chatId,
+        text: `This draft was already published (${currentPending.published_url || "live"}).`,
+      });
+      continue;
+    }
+
     const pending = updatePending({
       status: decision.status,
       decision_at: new Date().toISOString(),
       user_feedback: decision.source === "text" ? decision.raw : undefined,
     });
 
-    if (decision.status === "approve_text_only") {
-      if (autoAct && env.PUBLORA_API_KEY && env.LINKEDIN_PLATFORM_ID && pending?.post_text) {
+    if (decision.status === "approve_text_only" || decision.status === "approve_both") {
+      if (autoAct && pending?.post_text && env.LINKEDIN_ACCESS_TOKEN) {
+        const useImage = decision.status === "approve_both" ? pending.image_path : null;
         try {
-          const pub = await publishTextViaPublora(env, pending.post_text);
+          const result = await publishToLinkedIn(env, {
+            text: pending.post_text,
+            imagePath: useImage,
+          });
+          updatePending({ status: "published", published_url: result.url });
+          appendToPostLog({
+            title: pending.title || "LinkedIn Post",
+            url: result.url,
+            text: pending.post_text,
+            imagePath: useImage,
+            methodLabel: "Official API",
+          });
           await tgCall(token, "sendMessage", {
             chat_id: chatId,
-            text: `Published text-only post via Publora! (${pub.postGroupId || "ok"})`,
+            text: `Published live to LinkedIn (${useImage ? "Post + Image" : "Text Only"})!\n${result.url}`,
+          });
+        } catch (err) {
+          const isExpired = String(err.message).includes("HTTP 401");
+          await tgCall(token, "sendMessage", {
+            chat_id: chatId,
+            text: isExpired
+              ? `LinkedIn access token expired (HTTP 401). Generate a fresh 60-day token at https://www.linkedin.com/developers/tools/oauth/token-generator and update LINKEDIN_ACCESS_TOKEN in ${ENV_PATH} (no restart needed).`
+              : `Approved, but LinkedIn API publish failed: ${err.message}`,
+          });
+        }
+      } else if (
+        autoAct &&
+        decision.status === "approve_text_only" &&
+        pending?.post_text &&
+        env.PUBLORA_API_KEY &&
+        env.LINKEDIN_PLATFORM_ID
+      ) {
+        try {
+          const pub = await publishTextViaPublora(env, pending.post_text);
+          const pubRef = pub.postGroupId || "ok";
+          updatePending({ status: "published", published_url: pubRef });
+          appendToPostLog({
+            title: pending.title || "LinkedIn Post",
+            url: pubRef,
+            text: pending.post_text,
+            imagePath: null,
+            methodLabel: "Publora",
+          });
+          await tgCall(token, "sendMessage", {
+            chat_id: chatId,
+            text: `Published text-only post via Publora! (${pubRef})`,
           });
         } catch (err) {
           await tgCall(token, "sendMessage", {
@@ -221,14 +462,9 @@ async function processUpdates(env, updates, { autoAct = false } = {}) {
       } else {
         await tgCall(token, "sendMessage", {
           chat_id: chatId,
-          text: `Approved (Text Only, no image). Ready to publish from your agent—or copy-paste from above to LinkedIn.`,
+          text: `Approved (${decision.status})! Recorded in pending-draft.json.`,
         });
       }
-    } else if (decision.status === "approve_both") {
-      await tgCall(token, "sendMessage", {
-        chat_id: chatId,
-        text: `Approved (Post + Image)! Marked ready to publish with the image attached.`,
-      });
     } else if (decision.status === "regen_image" || decision.status === "feedback") {
       const started = autoAct ? triggerAgentRevision() : false;
       await tgCall(token, "sendMessage", {
@@ -320,8 +556,23 @@ async function cmdSendDraft(env) {
         ],
       };
 
+  let tokenNotice = "";
+  if (env.LINKEDIN_ACCESS_TOKEN) {
+    try {
+      const check = await fetch("https://api.linkedin.com/v2/userinfo", {
+        headers: { Authorization: `Bearer ${env.LINKEDIN_ACCESS_TOKEN}` },
+      });
+      if (check.status === 401) {
+        tokenNotice =
+          `\n\n[Note] Your LinkedIn API token has expired (HTTP 401). Refresh it at https://www.linkedin.com/developers/tools/oauth/token-generator and update LINKEDIN_ACCESS_TOKEN in ${ENV_PATH} before approving.`;
+      }
+    } catch {
+      // Ignore transient network errors when pre-checking token.
+    }
+  }
+
   const header = `[${title}]\n\n`;
-  const footer = `\n\n---\nTwo-Part Approval:\n1) Post + Image Approve\n2) Post Only (No Image)\nOr reply with edits.`;
+  const footer = `\n\n---\nTwo-Part Approval:\n1) Post + Image Approve\n2) Post Only (No Image)\nOr reply with edits.${tokenNotice}`;
   const fullMsg = `${header}${postText}${footer}`.slice(0, 4096);
 
   const sent = await tgCall(token, "sendMessage", {
@@ -349,6 +600,19 @@ async function cmdSendDraft(env) {
   );
 
   console.log(JSON.stringify({ status: "sent", message_id: sent.message_id, pending_path: PENDING_PATH }));
+}
+
+async function cmdNotify(env) {
+  const token = env.TELEGRAM_BOT_TOKEN;
+  const chatId = env.TELEGRAM_CHAT_ID;
+  if (!token || !chatId) throw new Error("Telegram not initialized.");
+  const message = getArg("--message");
+  if (!message) throw new Error("Missing --message");
+  const sent = await tgCall(token, "sendMessage", {
+    chat_id: chatId,
+    text: message.slice(0, 4096),
+  });
+  console.log(JSON.stringify({ status: "notified", message_id: sent.message_id }));
 }
 
 async function cmdCheckApproval(env) {
@@ -400,9 +664,10 @@ const env = loadEnv();
 try {
   if (cmd === "init") await cmdInit(env);
   else if (cmd === "send-draft") await cmdSendDraft(env);
+  else if (cmd === "notify") await cmdNotify(env);
   else if (cmd === "check-approval") await cmdCheckApproval(env);
   else if (cmd === "watch") await cmdWatch(env);
-  else throw new Error("Usage: node telegram_approval.mjs <init|send-draft|check-approval|watch>");
+  else throw new Error("Usage: node telegram_approval.mjs <init|send-draft|notify|check-approval|watch>");
 } catch (err) {
   console.error(err.message);
   process.exit(1);
