@@ -191,9 +191,31 @@ Approve, reject, regenerate visuals, or reply with edits straight from your phon
 ## Optional Integrations (LinkedIn API, Apify, Publora, Pixfaro)
 
 ### Direct publishing via Official LinkedIn REST API (`LINKEDIN_ACCESS_TOKEN`)
-1. Generate an OAuth access token with `openid`, `profile`, and `w_member_social` scopes via the [LinkedIn Developer Token Generator](https://www.linkedin.com/developers/tools/oauth/token-generator).
-2. Add `LINKEDIN_ACCESS_TOKEN=...` to your `.env`.
-3. On first publish, `telegram_approval.mjs` auto-resolves your `LINKEDIN_PERSON_URN` via `/v2/userinfo`, supports both **Post + Image** (`/rest/images?action=initializeUpload` + `/rest/posts`) and **Text-Only** posts, auto-rotates monthly `Linkedin-Version` headers, and logs published URLs to `post-log.md`.
+*(Optional — skip this if you prefer to copy-paste drafts manually or use Publora below.)*
+
+1. **Create a LinkedIn Developer App:**
+   - Open the [LinkedIn Developer Portal](https://www.linkedin.com/developers/apps) and sign in with your LinkedIn account.
+   - Click **Create app**.
+   - Enter an **App name** (e.g. `My LinkedIn Assistant`), select a **LinkedIn Page** you manage *(if you don't have one yet, click **Create a new LinkedIn Page** to make a simple personal/creator page first)*, upload any small square logo, accept the terms, and click **Create app**.
+2. **Enable the two required free API products:**
+   - Inside your new app, open the **Products** tab.
+   - Click **Request access** on **Share on LinkedIn** (grants `w_member_social` to publish posts & images).
+   - Click **Request access** on **Sign In with LinkedIn using OpenID Connect** (grants `openid` and `profile` so the script can look up your profile ID).
+   - Both are typically approved within seconds.
+3. **Check Auth settings:**
+   - Open the **Auth** tab and confirm `openid`, `profile`, and `w_member_social` are listed under **OAuth 2.0 scopes**.
+   - Under **OAuth 2.0 settings → Authorized redirect URLs**, add `https://localhost` if no redirect URL is set yet.
+4. **Generate your access token:**
+   - Open the [LinkedIn OAuth Token Generator](https://www.linkedin.com/developers/tools/oauth/token-generator).
+   - Select your app, check **`openid`**, **`profile`**, and **`w_member_social`**, and click **Request access token** (approve the prompt if asked).
+5. **Save the token in `.env`:**
+   - Copy the token and add it to your `.env` file:
+     ```env
+     LINKEDIN_ACCESS_TOKEN=paste_your_token_here
+     ```
+   - Leave `LINKEDIN_PERSON_URN` unset—`telegram_approval.mjs` automatically looks it up via `/v2/userinfo` and saves it to `.env` on your first publish.
+6. **60-day token refresh:**
+   - LinkedIn access tokens expire after **60 days**. When yours expires, `send-draft` alerts you right inside Telegram—just generate a new token in Step 4 and paste it into `.env` (no restart needed in `watch` mode).
 
 ### Read LinkedIn data with Apify (`APIFY_TOKEN`)
 Four skills (`Comment Drafter`, `Reply Handler`, `Hook Extractor`, `Engager Analytics` / `Thread Monitor`) can fetch posts, comments, and engagers automatically with `APIFY_TOKEN` in `.env` (or via the Apify MCP connector). Without it, they fall back cleanly to asking you to paste the post/comment text.
